@@ -291,11 +291,12 @@ claude plugin install medulla@medulla --config autohandoff=true
 | autohandoff | off | `MEDULLA_AUTOHANDOFF` (or `[autohandoff] enabled` in `~/.medulla/config.toml`) |
 | autohandoff_at | 93% (Claude), 45% (Antigravity) | `MEDULLA_AUTOHANDOFF_AT` (or `[autohandoff] at` in `config.toml`; no floor) |
 | context_window | detected | `MEDULLA_CONTEXT_WINDOW` |
-| terminal | detected | `MEDULLA_TERMINAL`: tmux, ghostty, iterm, terminal or print |
+| terminal | detected | `MEDULLA_TERMINAL`: tmux, rex, ghostty, iterm, terminal or print |
 
 | Your terminal | The next part opens as |
 |---|---|
 | tmux, any OS | a split of the current pane; works with the laptop lid closed |
+| Rex, any OS | a split right of the current pane (`$REX_BLOCK`), via `rex split`; works with the laptop lid closed |
 | Ghostty 1.3+ | a split of the current pane, through Ghostty's own scripting; no Accessibility permission |
 | iTerm2 | a split of the current session |
 | Terminal.app | a new window |
@@ -306,7 +307,7 @@ claude plugin install medulla@medulla --config autohandoff=true
   neither the variables on your command line nor a `--plugin-dir`.
 - **The environment threshold has no floor.** It exists for testing: set below a fresh session's starting
   context, every part hands off on its first turn.
-- **macOS terminals need an awake display.** With the lid closed, use tmux. If the Mac sleeps while a part
+- **macOS GUI terminals need an awake display.** With the lid closed, use tmux or Rex. If the Mac sleeps while a part
   is opening, your next prompt in that session tells you; `medulla nextpart` opens it by hand.
 - **Why Antigravity defaults to 45%:** Antigravity CLI enforces a non-disableable auto-compaction
   checkpoint around ~50% (~500k tokens on a 1M window). Handing off at 45% beats that compaction and splits

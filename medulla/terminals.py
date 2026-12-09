@@ -15,6 +15,7 @@ never starts is closed rather than left dead on screen.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import re
 import shlex
@@ -36,6 +37,8 @@ def detect(env=None) -> str:
         return forced
     if env.get("TMUX"):
         return "tmux"
+    if env.get("REX_BLOCK") or env.get("TERM_PROGRAM") == "rex":
+        return "rex"
     if sys.platform == "darwin":
         return {"ghostty": "ghostty", "iTerm.app": "iterm",
                 "Apple_Terminal": "terminal"}.get(env.get("TERM_PROGRAM", ""), "print")
@@ -109,6 +112,29 @@ def tmux_open(line, cwd, env, runner, **_) -> tuple[str, Callable[[], None]]:
         if k.returncode:
             raise RuntimeError(k.stderr.strip() or "tmux kill-pane failed")
     return "split the tmux pane", close
+
+
+# ── Rex: split right beside $REX_BLOCK via native CLI ─────────────────────────
+
+def rex_open(line, cwd, env, runner, **_) -> tuple[str, Callable[[], None]]:
+    shell = env.get("SHELL") or "/bin/zsh"
+    cmd = ["rex", "split", "--split=right", "-c", cwd, "--focus=false", "--shell=none", "--json"]
+    if env.get("REX_BLOCK"):
+        cmd += ["-b", env["REX_BLOCK"]]
+    cmd += ["--", shell, "-lic", f"{line}; exec {shell} -l"]
+    r = runner(cmd, capture_output=True, text=True, timeout=15)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip() or "rex split failed")
+    try:
+        new = json.loads(r.stdout)["block_ids"][0]
+    except (ValueError, KeyError, IndexError, TypeError) as e:
+        raise RuntimeError(f"unexpected rex split output: {e}") from e
+
+    def close() -> None:
+        k = runner(["rex", "block", "close", new], capture_output=True, text=True, timeout=15)
+        if k.returncode:
+            raise RuntimeError(k.stderr.strip() or "rex block close failed")
+    return f"split right of Rex pane {new[:14]}", close
 
 
 # ── Ghostty: find this session's pane by its title, then split it ──────────────
@@ -291,7 +317,7 @@ def terminal_open(line, cwd, env, runner, **_) -> tuple[str, None]:
     return "opened a new Terminal window", None
 
 
-OPENERS = {"tmux": tmux_open, "ghostty": ghostty_open, "iterm": iterm_open, "terminal": terminal_open}
+OPENERS = {"tmux": tmux_open, "rex": rex_open, "ghostty": ghostty_open, "iterm": iterm_open, "terminal": terminal_open}
 
 
 def _close(close: Callable[[], None] | None) -> str:
@@ -314,7 +340,7 @@ def open_beside(line: str, cwd: str, title: str | None, started: Callable[[], bo
     if kind not in OPENERS:
         return True, f"run in a new terminal: {run_it}"
     try:
-        woke = kind != "tmux" and wake_display(runner)     # a macOS app may need an active display
+        woke = kind not in ("tmux", "rex") and wake_display(runner)     # a macOS app may need an active display
         detail, close = OPENERS[kind](line=line, cwd=cwd, env=env, runner=runner,
                                       title=title, fallback_title=fallback_title)
         detail += ", display woken" if woke else ""

@@ -34,6 +34,9 @@ def quick(monkeypatch):
 @pytest.mark.parametrize("env,platform,kind", [
     ({"TMUX": "/tmp/tmux-1/default,1,0", "TERM_PROGRAM": "ghostty"}, "darwin", "tmux"),
     ({"TMUX": "/tmp/tmux-1/default,1,0"}, "linux", "tmux"),
+    ({"REX_BLOCK": "block:abc", "TERM_PROGRAM": "rex"}, "darwin", "rex"),
+    ({"TERM_PROGRAM": "rex"}, "linux", "rex"),
+    ({"REX_BLOCK": "block:abc", "MEDULLA_TERMINAL": "print"}, "darwin", "print"),
     ({"TERM_PROGRAM": "ghostty"}, "darwin", "ghostty"),
     ({"TERM_PROGRAM": "iTerm.app"}, "darwin", "iterm"),
     ({"TERM_PROGRAM": "Apple_Terminal"}, "darwin", "terminal"),
@@ -162,6 +165,8 @@ def test_a_sleeping_display_is_woken_for_the_macos_apps_but_not_for_tmux(monkeyp
     ok, detail = t.open_beside("x", "/w", "f", lambda: True, env={"MEDULLA_TERMINAL": "terminal"}, runner=Runner())
     assert ok and detail.startswith("opened a new Terminal window, display woken")
     t.open_beside("x", "/w", "f", lambda: True, env={"MEDULLA_TERMINAL": "tmux"}, runner=Runner())
+    t.open_beside("x", "/w", "f", lambda: True, env={"MEDULLA_TERMINAL": "rex"},
+                  runner=Runner({"rex": '{"block_ids": ["block:1234567890"]}'}))
     assert woken == [1]
 
 
@@ -219,3 +224,40 @@ def test_ghostty_find_pane_falls_back_to_unique_cwd_or_lone_pane():
     # Strict when fallback_title is None (Claude always sets its pane title)
     with pytest.raises(LookupError):
         t.find_pane([shell_panes[0]], "introToNeon", "/Users/dev/code/a")
+
+
+# ── Rex terminal support ──────────────────────────────────────────────────────
+
+def test_rex_splits_right_beside_rex_block_and_closes_on_cleanup():
+    r = Runner({"rex": '{"block_ids": ["block:01a25b61-abcd"]}'})
+    detail, close = t.rex_open("agy -i '/pickoff foo'", "/w",
+                               {"REX_BLOCK": "block:ANCHOR", "SHELL": "/bin/zsh"}, r)
+    assert detail == "split right of Rex pane block:01a25b61"
+    cmd = r.calls[0][0]
+    assert cmd[:9] == ["rex", "split", "--split=right", "-c", "/w", "--focus=false", "--shell=none", "--json", "-b"]
+    assert cmd[9] == "block:ANCHOR"
+    assert cmd[10:] == ["--", "/bin/zsh", "-lic", "agy -i '/pickoff foo'; exec /bin/zsh -l"]
+    close()
+    assert r.calls[-1][0] == ["rex", "block", "close", "block:01a25b61-abcd"]
+
+
+def test_rex_open_handles_no_anchor_and_errors(monkeypatch):
+    # Without REX_BLOCK, omits -b and falls back to /bin/zsh
+    r = Runner({"rex": '{"block_ids": ["block:NOANCHOR"]}'})
+    t.rex_open("echo hi", "/w", {}, r)
+    assert "-b" not in r.calls[0][0]
+
+    # Non-zero exit on split
+    with pytest.raises(RuntimeError, match="boom"):
+        t.rex_open("echo hi", "/w", {}, Runner({"rex": (1, "")}))
+
+    # Malformed JSON or missing block_ids
+    with pytest.raises(RuntimeError, match="unexpected rex split output"):
+        t.rex_open("echo hi", "/w", {}, Runner({"rex": "{}"}))
+
+    # Close failure surfaces cleanly through open_beside timeout
+    monkeypatch.setattr(t, "_clock", iter([0.0, 11.0]).__next__)
+    bad_close = Runner({"rex": lambda cmd: (1, "") if cmd[1:3] == ["block", "close"] else (0, '{"block_ids": ["block:DEAD"]}')})
+    ok, detail = t.open_beside("x", "/w", "f", lambda: False, env={"MEDULLA_TERMINAL": "rex"}, runner=bad_close)
+    assert not ok and "; could not close it: boom" in detail
+
