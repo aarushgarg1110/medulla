@@ -45,7 +45,10 @@ class SentenceTransformersProvider:
                 os.environ.setdefault("REQUESTS_CA_BUNDLE", ssl_cert)
                 os.environ.setdefault("CURL_CA_BUNDLE", ssl_cert)
             from sentence_transformers import SentenceTransformer
-            self._model = SentenceTransformer(self.model_name)
+            try:
+                self._model = SentenceTransformer(self.model_name, local_files_only=True)
+            except (OSError, ValueError):
+                self._model = SentenceTransformer(self.model_name)
         return self._model.encode(texts, convert_to_numpy=True).tolist()
 
 

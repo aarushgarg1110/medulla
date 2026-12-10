@@ -71,19 +71,26 @@ def _process_started(match: Callable[[str], bool], runner=subprocess.run) -> Cal
 
 
 def claude_started(nxt: str, runner=subprocess.run) -> Callable[[], bool]:
-    """A check for a process whose arguments start `claude -n <nxt>`: the part itself, not the shells
-    that carry the same line further along theirs."""
-    own = f"claude -n {nxt}"
-    return _process_started(lambda a: a == own or a.startswith(own + " "), runner)
+    """A check for a direct `claude` process carrying `-n <nxt>` anywhere in its args (allowing
+    wrappers like amygdala to insert `--settings` before `-n`), ignoring wrapper shells."""
+    flag = re.compile(rf"(?:^|\s)-n\s+{re.escape(nxt)}(?:\s|$)")
+
+    def match(a: str) -> bool:
+        parts = a.split(None, 1)
+        return len(parts) == 2 and os.path.basename(parts[0]) == "claude" and bool(flag.search(parts[1]))
+    return _process_started(match, runner)
 
 
 def agy_started(prev: str, runner=subprocess.run) -> Callable[[], bool]:
-    """A check for a direct `agy -i` process carrying `/pickoff <prev>`, ignoring wrapper shells."""
+    """A check for a direct `agy` process carrying `-i` and `/pickoff <prev>` anywhere in its args,
+    ignoring wrapper shells."""
+    flag = re.compile(r"(?:^|\s)-i\s+")
     needle = f"/pickoff {prev}"
 
     def match(a: str) -> bool:
-        parts = a.split(None, 2)
-        return len(parts) >= 3 and os.path.basename(parts[0]) == "agy" and parts[1] == "-i" and needle in parts[2]
+        parts = a.split(None, 1)
+        return (len(parts) == 2 and os.path.basename(parts[0]) == "agy"
+                and bool(flag.search(parts[1])) and needle in parts[1])
     return _process_started(match, runner)
 
 

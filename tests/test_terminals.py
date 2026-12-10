@@ -126,6 +126,19 @@ def test_claude_started_matches_the_part_not_its_wrapper_shells():
     out = "/bin/zsh -lic claude -n fooPart4 '/medulla:pickoff fooPart3'\nclaude -n fooPart4 /medulla:pickoff\n"
     assert t.claude_started("fooPart4", Runner({"ps": out}))() is True
     assert t.claude_started("fooPart4", Runner({"ps": out.splitlines()[0]}))() is False
+    # Amygdala-wrapped form inserts --settings JSON (with spaces/quotes) before -n <next>
+    wrapped = (
+        "claude --settings '{\"remoteControlAtStartup\":false,\"hooks\":"
+        "{\"SessionStart\":[{\"hooks\":[{\"command\":\"AMYGDALA_DIR='/a' '/b' note\"}]}]}}' "
+        "-n fooPart4 '/medulla:pickoff fooPart3'"
+    )
+    assert t.claude_started("fooPart4", Runner({"ps": wrapped}))() is True
+    assert t.claude_started("fooPart4", Runner({"ps": "/Users/dev/.local/bin/claude --settings {} -n fooPart4"}))() is True
+    # Rejects near-miss names, other binaries, wrapper shells, and bare binary
+    assert t.claude_started("fooPart4", Runner({"ps": "claude --settings {} -n fooPart40 /medulla:pickoff"}))() is False
+    assert t.claude_started("fooPart4", Runner({"ps": "python -n fooPart4"}))() is False
+    assert t.claude_started("fooPart4", Runner({"ps": f"/bin/zsh -lic {wrapped}"}))() is False
+    assert t.claude_started("fooPart4", Runner({"ps": "claude\n"}))() is False
 
 
 def test_open_beside_reports_running_failed_or_printed(monkeypatch):
@@ -186,6 +199,12 @@ def test_agy_started_matches_agy_process_not_wrapper_shells():
     assert t.agy_started("introToNeon", Runner({"ps": out}))() is True
     assert t.agy_started("introToNeon", Runner({"ps": out.splitlines()[0]}))() is False
     assert t.agy_started("other", Runner({"ps": out}))() is False
+    # Amygdala-wrapped form inserts --settings JSON before -i
+    wrapped = "agy --settings '{\"foo\":true}' -i /pickoff introToNeon opened automatically"
+    assert t.agy_started("introToNeon", Runner({"ps": wrapped}))() is True
+    assert t.agy_started("introToNeon", Runner({"ps": f"/bin/zsh -lic {wrapped}"}))() is False
+    assert t.agy_started("introToNeon", Runner({"ps": "agy --settings {} /pickoff introToNeon"}))() is False
+    assert t.agy_started("introToNeon", Runner({"ps": "python -i /pickoff introToNeon"}))() is False
 
 
 def test_ghostty_find_pane_falls_back_to_agy_title_with_cwd_tiebreak():

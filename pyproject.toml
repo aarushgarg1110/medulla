@@ -1,6 +1,6 @@
 [project]
 name = "medulla"
-version = "0.3.0"
+version = "0.3.1"
 description = "Dual-layer memory for Claude Code, Antigravity CLI and Kiro: a searchable journal of every session, and a wiki that compounds"
 readme = "README.md"
 license = "MIT"
