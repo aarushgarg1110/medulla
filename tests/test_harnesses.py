@@ -121,3 +121,45 @@ def test_last_gemini_reply_reads_tail_and_handles_missing_or_corrupt(isolated, m
     monkeypatch.setattr(harnesses, "_TAIL_BYTES", len(p.read_bytes()) - 10)
     ev = g.normalize_event({"hookEventName": "Stop", "conversationId": "c1", "transcriptPath": str(p)})
     assert ev.last_message == "final answer"
+
+    # Prefers sibling transcript_full.jsonl over truncated transcript.jsonl when present
+    full = isolated / "transcript_full.jsonl"
+    full.write_text(json.dumps({"type": "PLANNER_RESPONSE", "content": "## 4. Immediate next action\nFull text"}))
+    ev_full = g.normalize_event({"hookEventName": "Stop", "conversationId": "c1", "transcriptPath": str(p)})
+    assert "Immediate next action" in ev_full.last_message
+
+
+def test_gemini_rename_posts_connect_json_and_fails_open(isolated):
+    g = harnesses.get("gemini")
+    assert harnesses.get("claude").rename_session is None
+    assert g.rename_session is not None
+
+    # Missing env vars or empty args fail open to False without network calls
+    assert harnesses._gemini_rename("c1", "fooPart2", env={}) is False
+    assert harnesses._gemini_rename("", "fooPart2", env={"ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:9", "ANTIGRAVITY_CSRF_TOKEN": "t"}) is False
+
+    seen = []
+
+    class _Resp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_open(req, timeout=0):
+        seen.append((req.full_url, dict(req.header_items()), json.loads(req.data.decode()), timeout))
+        return _Resp()
+
+    env = {"ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:64876", "ANTIGRAVITY_CSRF_TOKEN": "tok-123"}
+    assert harnesses._gemini_rename("c1", "fooPart2", env=env, opener=fake_open) is True
+    url, headers, body, timeout = seen[0]
+    assert url == "http://127.0.0.1:64876/product.v1.ConversationService/UpdateConversation"
+    assert headers["Connect-protocol-version"] == "1"
+    assert headers["X-antigravity-csrf-token"] == "tok-123"
+    assert body == {"conversationId": "c1", "annotations": {"title": "fooPart2"}}
+    assert timeout > 0
+
+    # Network error fails open to False
+    def fail_open(req, timeout=0):
+        raise OSError("connection refused")
+
+    assert harnesses._gemini_rename("c1", "fooPart2", env=env, opener=fail_open) is False

@@ -50,6 +50,7 @@ class EpisodicSource:
     title_of: Callable[[Path], str | None]
     has_user_message: Callable[[Path], bool]
     check_stale: bool = True
+    root_dir: Callable[[], Path] | None = None
 
 
 # ── Per-source adapters ───────────────────────────────────────────────────────
@@ -108,12 +109,24 @@ def _gemini_subagent_ids() -> set[str]:
         return set()
 
 
+def _gemini_preferred(log_dir: Path) -> Path | None:
+    """Prefer lossless `transcript_full.jsonl` over Antigravity's compact truncated `transcript.jsonl`."""
+    for name in ("transcript_full.jsonl", "transcript.jsonl"):
+        p = log_dir / name
+        if p.is_file():
+            return p
+    return None
+
+
 def _discover_gemini() -> tuple[list[Path], list[Path]]:
     if not GEMINI_BRAIN_DIR.exists():
         return [], []
     subagents = _gemini_subagent_ids()
     sessions, agents = [], []
-    for jsonl in GEMINI_BRAIN_DIR.glob("*/.system_generated/logs/transcript.jsonl"):
+    for log_dir in GEMINI_BRAIN_DIR.glob("*/.system_generated/logs"):
+        jsonl = _gemini_preferred(log_dir)
+        if jsonl is None:
+            continue
         sid = gemini_session_id(jsonl)
         (agents if sid in subagents else sessions).append(jsonl)
     return sessions, agents
@@ -132,6 +145,7 @@ SOURCES: dict[str, EpisodicSource] = {
         title_of=_claude_title_of,
         has_user_message=lambda p: _file_matches(p, _USER_LINE),
         check_stale=True,
+        root_dir=lambda: CLAUDE_PROJECTS_DIR,
     ),
     "kiro": EpisodicSource(
         name="kiro",
@@ -141,6 +155,7 @@ SOURCES: dict[str, EpisodicSource] = {
         title_of=lambda p: None,
         has_user_message=lambda p: False,
         check_stale=False,
+        root_dir=lambda: KIRO_SESSIONS_DIR,
     ),
     "gemini": EpisodicSource(
         name="gemini",
@@ -150,8 +165,24 @@ SOURCES: dict[str, EpisodicSource] = {
         title_of=_gemini_title_of,
         has_user_message=lambda p: _file_matches(p, _GEMINI_USER_LINE),
         check_stale=True,
+        root_dir=lambda: GEMINI_BRAIN_DIR,
     ),
 }
+
+
+def source_unreadable(name: str) -> str | None:
+    """Return the error text when `name`'s transcript root exists but cannot be listed (e.g. Seatbelt sandbox)."""
+    src = SOURCES.get(name)
+    if src is None or src.root_dir is None:
+        return None
+    root = src.root_dir()
+    if not root.exists():
+        return None
+    try:
+        next(root.iterdir(), None)
+    except PermissionError as e:
+        return str(e)
+    return None
 
 
 def get_source(name: str) -> EpisodicSource:

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Optional
 import typer
 from rich.console import Console
+from rich.markup import escape as rich_escape
 from rich.progress import (BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn,
                            TimeRemainingColumn)
 from rich.table import Table
@@ -135,17 +136,18 @@ def search(
             date_str = r.date[:10] if r.date else ""
             err = " [red]✗[/red]" if r.is_error else ""
             console.print(f"\n[bold cyan]{sid}[/bold cyan]{err}  [dim]{date_str}  command[/dim]")
-            console.print(f"  [green]$[/green] {r.excerpt.splitlines()[0][:100] if r.excerpt else ''}")
+            first = r.excerpt.splitlines()[0][:100] if r.excerpt else ""
+            console.print(f"  [green]$[/green] {rich_escape(first)}")
             continue
         if r.layer == "semantic":
-            label = f"[magenta]{r.title}[/magenta]"
+            label = f"[magenta]{rich_escape(r.title)}[/magenta]"
         else:
             date_str = r.date[:10] if r.date else ""
             proj = r.project_dir.split("/")[-1] if r.project_dir else ""
             chunk_hint = f"  [dim]chunk {r.chunk_index}[/dim]" if r.chunk_index is not None else ""
-            label = f"[bold cyan]{r.id[:8]}[/bold cyan]  [dim]{date_str}  {proj}[/dim]{chunk_hint}"
+            label = f"[bold cyan]{r.id[:8]}[/bold cyan]  [dim]{date_str}  {rich_escape(proj)}[/dim]{chunk_hint}"
         console.print(f"\n{label}")
-        console.print(f"  [italic]{r.excerpt}[/italic]")
+        console.print(f"  [italic]{rich_escape(r.excerpt or '')}[/italic]")
     if note:
         console.print(note, markup=False, highlight=False, soft_wrap=True)
 
@@ -403,7 +405,7 @@ def session_detail(
             console.print(f"[red]Chunk {chunk} not found. Session has {total_chunks} chunks (0–{total_chunks - 1}).[/red]")
             raise typer.Exit(1)
         console.print(f"\n[dim]── Chunk {chunk} of {total_chunks - 1} · Session {session_id[:8]} ──[/dim]")
-        console.print(matches[0]["chunk_text"])
+        console.print(matches[0]["chunk_text"], markup=False, highlight=False, soft_wrap=True)
         return
 
     if start is not None or end is not None:
@@ -417,7 +419,7 @@ def session_detail(
         for c in detail["chunks"]:
             if lo <= c["chunk_index"] <= hi:
                 console.print(f"\n[dim]── Chunk {c['chunk_index']} (turns {c['turn_start']}–{c['turn_end']}) ──[/dim]")
-                console.print(c["chunk_text"])
+                console.print(c["chunk_text"], markup=False, highlight=False, soft_wrap=True)
         return
 
     console.print(f"\n[bold]Session:[/bold] {s['session_id']}")
@@ -429,12 +431,12 @@ def session_detail(
     if detail["agents"]:
         console.print(f"\n  [bold]Subagents ({len(detail['agents'])}):[/bold]")
         for a in detail["agents"]:
-            console.print(f"    {a['agent_id'][:8]}  {a.get('first_message', '')[:60]}")
+            console.print(f"    {a['agent_id'][:8]}  {a.get('first_message', '')[:60]}", markup=False, highlight=False)
 
     console.print(f"\n  [bold]Chunks ({total_chunks}):[/bold]")
     for c in detail["chunks"]:
         console.print(f"\n[dim]── Chunk {c['chunk_index']} (turns {c['turn_start']}–{c['turn_end']}) ──[/dim]")
-        console.print(c["chunk_text"][:400])
+        console.print(c["chunk_text"][:400], markup=False, highlight=False, soft_wrap=True)
 
 
 # ── embed ─────────────────────────────────────────────────────────────────────

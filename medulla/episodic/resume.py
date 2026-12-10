@@ -53,10 +53,10 @@ def expanded(conn: sqlite3.Connection, session_id: str, chunk_index: int, read_o
 
 
 def _resolve(conn: sqlite3.Connection, name: str):
-    rows = conn.execute("""SELECT session_id, slug, project_dir, started_at, ended_at, turn_count
+    rows = conn.execute("""SELECT session_id, slug, project_dir, started_at, ended_at, turn_count, source
                            FROM sessions WHERE lower(slug) = lower(?) ORDER BY started_at DESC""", (name,)).fetchall()
     if not rows:
-        rows = conn.execute("""SELECT session_id, slug, project_dir, started_at, ended_at, turn_count
+        rows = conn.execute("""SELECT session_id, slug, project_dir, started_at, ended_at, turn_count, source
                                FROM sessions WHERE session_id LIKE ? ORDER BY started_at DESC""", (name + "%",)).fetchall()
     return rows[0] if rows else None
 
@@ -105,6 +105,13 @@ def resume(conn: sqlite3.Connection, name: str, last: int = 2) -> str:
     lines = [f"Resume: {slug}  ({sid[:8]}, {(s['project_dir'] or '').split('/')[-1]}, "
              f"{(s['started_at'] or '')[:16]} → {(s['ended_at'] or '')[:16]}, {s['turn_count']} turns, "
              f"{len(chunks)} chunks)" + ("  — indexed now" if sid in indexed else "")]
+    if sid not in indexed:
+        unreadable = scanner.source_unreadable(s["source"] or "")
+        if unreadable:
+            lines.append(
+                f"⚠ Cannot read {s['source']} transcripts ({unreadable}) — showing cached index; "
+                "use the `medulla_resume` MCP tool to refresh."
+            )
 
     stem = _PART.match(slug).group(1)
     parts = [r for r in conn.execute("SELECT session_id, slug, started_at, turn_count FROM sessions "

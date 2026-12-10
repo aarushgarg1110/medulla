@@ -14,9 +14,10 @@ If no session is named, take the most recent one for this project directory
 
 ## Procedure
 
-**1. `medulla_resume("<name>")` — one call, first.** It finds the session by its /rename title (or a
-session-id prefix), indexes it on the spot if it changed after the last scan (a session that just
-ended usually has, and its handoff report was written after its own last index), and returns:
+**1. `medulla_resume("<name>")` — one call, first (always via MCP when available).** It finds the
+session by its /rename title (or a session-id prefix), indexes it on the spot if it changed after
+the last scan (a session that just ended usually has, and its handoff report was written after its
+own last index), and returns:
 - the header: id, project, dates, turns. Confirm they look like the session the user means;
 - **Parts**: every part of the same objective by date. If a LATER part exists than the one named,
   say so: the user may have opened the wrong one, and the later part holds the current state;
@@ -24,8 +25,13 @@ ended usually has, and its handoff report was written after its own last index),
   suggested reading. Read it before anything else.
 
 Do not run `medulla scan`, `medulla_list` or `medulla_session_detail` first: resume replaces all
-three. If resume says the session has no handoff report, it returns the last chunks instead: read
-those, then go to step 3. (In a terminal, `medulla resume <name>` prints the same report.)
+three. **Never substitute shell `medulla resume` when the `medulla_resume` MCP tool is available**
+(even if MCP tools are lazy-loaded): inside sandboxed harnesses like Antigravity (`agy`), the
+terminal sandbox cannot read other sessions' transcripts, whereas the MCP server runs outside the
+sandbox and indexes live. If resume says the session has no handoff report, it returns the last
+chunks instead: read those, then go to step 3. (In an unsandboxed terminal, `medulla resume <name>`
+prints the same report.) If launched with `(suggest /rename <nxt>)` and the session isn't already
+titled `<nxt>`, rename it via the harness's conversations API if available (else suggest `/rename`).
 
 **2. Follow the handoff's own pointers.** Load the notes, docs and files it names. Do not substitute
 your own guesses for its list; it was written by a session that had the context.

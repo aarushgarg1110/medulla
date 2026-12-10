@@ -521,3 +521,30 @@ def test_the_terminal_bar_follows_bytes_and_counts_sessions(monkeypatch):
         report(P(1, 10, 9_000, 10_000, "the one big session"))
     out = screen.getvalue()      # the last frame, drawn as the display closes
     assert " 1/10 " in out and " 90% " in out and "the one big session" in out
+
+
+def test_session_detail_and_search_do_not_crash_on_rich_markup_brackets(tmp_path, monkeypatch):
+    """Chunk text containing literal closing tags like `[/tmp/cao-trial]` must not trigger Rich MarkupError."""
+    projects = tmp_path / "claude_projects"
+    projects.mkdir()
+    monkeypatch.setattr("medulla.episodic.scanner.CLAUDE_PROJECTS_DIR", projects)
+    monkeypatch.setattr("medulla.episodic.scanner.KIRO_SESSIONS_DIR", tmp_path / "kiro_none")
+    monkeypatch.setattr("medulla.episodic.scanner.GEMINI_BRAIN_DIR", tmp_path / "gemini_none")
+    proj = projects / "my-project"
+    proj.mkdir()
+    tricky = "Inspect [/tmp/cao-trial](file:///tmp/cao-trial) and [/red] literal tag uniquelytagged."
+    (proj / "session-markup.jsonl").write_text(make_claude_jsonl([
+        claude_user(tricky, session_id="session-markup-id"),
+        claude_assistant(tricky, session_id="session-markup-id"),
+    ]))
+    assert runner.invoke(app, ["scan"]).exit_code == 0
+
+    for args in (
+        ["session-detail", "session-markup-id"],
+        ["session-detail", "session-markup-id", "--chunk", "0"],
+        ["session-detail", "session-markup-id", "--start", "0", "--end", "0"],
+        ["search", "uniquelytagged", "--bm25-only"],
+    ):
+        res = runner.invoke(app, args)
+        assert res.exit_code == 0, f"{args} failed: {res.output}"
+        assert "[/tmp/cao-trial]" in res.output

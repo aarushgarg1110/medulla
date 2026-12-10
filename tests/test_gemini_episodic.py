@@ -34,14 +34,18 @@ def _make_agy_app(tmp_path: Path, rows: list[tuple] | None = None) -> Path:
     return app
 
 
-def _write_gemini(app: Path, cid: str, steps: list[dict], *, age_s: float = 120) -> Path:
+def _write_gemini(app: Path, cid: str, steps: list[dict], *, age_s: float = 120,
+                  full_steps: list[dict] | None = None) -> Path:
     p = app / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(json.dumps(s) for s in steps))
-    # Also drop a sibling transcript_full.jsonl to prove discovery skips it
-    (p.parent / "transcript_full.jsonl").write_text("{}\n")
     t = time.time() - age_s
     os.utime(p, (t, t))
+    if full_steps is not None:
+        full = p.parent / "transcript_full.jsonl"
+        full.write_text("\n".join(json.dumps(s) for s in full_steps))
+        os.utime(full, (t, t))
+        return full
     return p
 
 
@@ -315,3 +319,67 @@ def test_source_registry_dispatches_claude_kiro_gemini_and_rejects_unknown(tmp_p
     p = tmp_path / "c.jsonl"
     p.write_text(json.dumps({"type": "user"}) + "\n")
     assert sc._has_user_message(p) is True
+
+
+def test_gemini_prefers_transcript_full_over_truncated_compact_log(db, tmp_path, monkeypatch):
+    app = _make_agy_app(tmp_path, [
+        ("54f1c1b2-2222", "ReInventAndBrainSuite", '["file:///Users/dev"]', "", 0),
+    ])
+    full_report = (
+        "# Handoff: ReInventAndBrainSuite\n\n"
+        "## 1. Overarching goal\nAdd agy provider to amygdala.\n\n"
+        "## 4. Immediate next action\nImplement PR 2 (`src/providers/agy.ts`)."
+    )
+    compact_truncated = (
+        "# Handoff: ReInventAndBrainSuite\n\n"
+        "## 1. Overarching goal\n<truncated 8067 bytes>\n\n"
+        "## 8. Suggested reading\nCLAUDE.md"
+    )
+    _write_gemini(
+        app, "54f1c1b2-2222",
+        [_user(0, "wrap up"), _planner(1, content=compact_truncated)],
+        full_steps=[_user(0, "wrap up"), _planner(1, content=full_report)],
+    )
+    # Empty logs dir with neither file is skipped cleanly
+    (app / "brain" / "empty-dir" / ".system_generated" / "logs").mkdir(parents=True)
+    monkeypatch.setattr(sc, "GEMINI_BRAIN_DIR", app / "brain")
+
+    # Discovery picks exactly one file (transcript_full.jsonl), never double-indexing
+    sessions, agents = sc._discover_gemini()
+    assert len(sessions) == 1 and sessions[0].name == "transcript_full.jsonl" and agents == []
+    assert ps.is_gemini_transcript(sessions[0]) is True
+    assert ps.gemini_session_id(sessions[0]) == "54f1c1b2-2222"
+
+    # Resume indexes transcript_full.jsonl and finds the full handoff report (not "No handoff report")
+    out = rs.resume(db, "ReInventAndBrainSuite")
+    assert "Handoff report" in out
+    assert "No handoff report" not in out
+    assert "Implement PR 2 (`src/providers/agy.ts`)." in out
+
+
+def test_resume_warns_loudly_when_source_dir_raises_permission_error(db, tmp_path, monkeypatch):
+    app = _make_agy_app(tmp_path, [
+        ("54f1c1b2-3333", "ReInventAndBrainSuite", '["file:///Users/dev"]', "", 0),
+    ])
+    _write_gemini(app, "54f1c1b2-3333", [
+        _user(0, "yesterday"),
+        _planner(1, content="stale yesterday reply"),
+    ])
+    monkeypatch.setattr(sc, "GEMINI_BRAIN_DIR", app / "brain")
+    assert sc.scan(db, source="gemini")["indexed"] == 1
+    assert sc.source_unreadable("gemini") is None
+    assert sc.source_unreadable("unknown") is None
+
+    # Simulate macOS Seatbelt sandbox blocking iterdir() on ~/.gemini/antigravity-cli/brain
+    orig_iterdir = Path.iterdir
+
+    def blocked_iterdir(self):
+        if self == app / "brain":
+            raise PermissionError(1, "Operation not permitted", str(self))
+        return orig_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", blocked_iterdir)
+    out = rs.resume(db, "ReInventAndBrainSuite")
+    assert "Cannot read gemini transcripts" in out
+    assert "medulla_resume" in out
+    assert "Operation not permitted" in out

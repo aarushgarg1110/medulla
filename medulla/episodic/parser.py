@@ -19,7 +19,7 @@ from medulla.episodic.scrub import scrub_secrets
 
 MAX_FIRST_MSG = 500
 SUBAGENT_PATH_RE = re.compile(r"/subagents/agent-[^/]+\.jsonl$")
-GEMINI_TRANSCRIPT_RE = re.compile(r"/brain/([^/]+)/\.system_generated/logs/transcript\.jsonl$")
+GEMINI_TRANSCRIPT_RE = re.compile(r"/brain/([^/]+)/\.system_generated/logs/transcript(?:_full)?\.jsonl$")
 
 
 @dataclass
