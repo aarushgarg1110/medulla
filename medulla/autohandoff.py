@@ -33,6 +33,7 @@ from medulla import harnesses, statusline
 from medulla.harnesses import Harness, HookEvent, HookOutcome
 
 _HANDOFF_CMD = re.compile(r"\s*/(?:medulla:)?handoff(?:\s+(.*))?\s*$", re.S)
+_PICKOFF_RENAME = re.compile(r"\(suggest `/rename ([^`)\s]+)`\)")
 _REPORT = re.compile(r"immediate next action", re.I)
 _PART = re.compile(r"(.*?Part)(\d+)$", re.I)
 _TAIL_BYTES = 4 << 20
@@ -278,6 +279,11 @@ def _turn_already_seen(sid: str, turn_key: str | None) -> bool:
 def _handle_prompt(ev: HookEvent) -> HookOutcome | None:
     if _turn_already_seen(ev.sid, ev.turn_key):
         return None
+    h = harnesses.get(ev.harness)
+    if h.rename_session is not None:
+        rm = _PICKOFF_RENAME.search(ev.prompt)
+        if rm:
+            h.rename_session(ev.sid, rm.group(1))
     m = _HANDOFF_CMD.fullmatch(ev.prompt)
     if m:
         _mark(ev.sid, m.group(1) or "", "user")

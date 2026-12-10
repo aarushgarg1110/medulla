@@ -11,6 +11,7 @@ import json
 import os
 import shlex
 import sqlite3
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -59,6 +60,7 @@ class Harness:
     entry_role: Callable[[dict], str | None]
     normalize_event: Callable[[dict], HookEvent | None]
     format_output: Callable[[str, HookOutcome | None], dict | None]
+    rename_session: Callable[[str, str], bool] | None = None
 
 
 # ── Claude Code ───────────────────────────────────────────────────────────────
@@ -199,11 +201,40 @@ def _gemini_role(e: dict) -> str | None:
     return None
 
 
+def _gemini_rename(sid: str, title: str, env=None, opener=None) -> bool:
+    """Rename a live Antigravity conversation via local ConversationService; fails open."""
+    env = os.environ if env is None else env
+    addr = env.get("ANTIGRAVITY_LS_ADDRESS")
+    token = env.get("ANTIGRAVITY_CSRF_TOKEN")
+    if not sid or not title or not addr or not token:
+        return False
+    payload = json.dumps({"conversationId": sid, "annotations": {"title": title}}).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://{addr}/product.v1.ConversationService/UpdateConversation",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Connect-Protocol-Version": "1",
+            "x-antigravity-csrf-token": token,
+        },
+        method="POST",
+    )
+    open_fn = urllib.request.urlopen if opener is None else opener
+    try:
+        with open_fn(req, timeout=2) as resp:
+            return 200 <= getattr(resp, "status", 200) < 300
+    except (OSError, ValueError):
+        return False
+
+
 def _last_gemini_reply(transcript_path: str | None) -> str:
     if not transcript_path:
         return ""
+    p = Path(transcript_path)
+    full = p.with_name("transcript_full.jsonl")
+    target = full if p.name == "transcript.jsonl" and full.is_file() else p
     try:
-        with open(transcript_path, "rb") as fh:
+        with open(target, "rb") as fh:
             size = fh.seek(0, os.SEEK_END)
             fh.seek(max(0, size - _TAIL_BYTES))
             if size > _TAIL_BYTES:
@@ -288,6 +319,7 @@ HARNESSES: dict[str, Harness] = {
         entry_role=_gemini_role,
         normalize_event=_gemini_normalize,
         format_output=_gemini_format,
+        rename_session=_gemini_rename,
     ),
 }
 

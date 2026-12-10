@@ -486,3 +486,23 @@ def test_config_toml_autohandoff_and_shell_hook_without_claude_plugin_root(home)
     r_off = subprocess.run([str(ROOT / "hooks" / "autohandoff.sh")], input=json.dumps(ev),
                            capture_output=True, text=True, env={**env, "MEDULLA_AUTOHANDOFF": "false"}, timeout=60)
     assert r_off.returncode == 0 and r_off.stdout == ""
+
+
+def test_agy_pre_invocation_auto_renames_on_pickoff_launch_prompt(home, monkeypatch):
+    monkeypatch.setenv("MEDULLA_AUTOHANDOFF", "true")
+    renamed = []
+    g = ah.harnesses.get("gemini")
+    monkeypatch.setattr(ah.harnesses, "HARNESSES", {
+        **ah.harnesses.HARNESSES,
+        "gemini": ah.harnesses.Harness(**{**g.__dict__, "rename_session": lambda sid, title: renamed.append((sid, title)) or True}),
+    })
+    tp = agy_transcript(home, 10_000)
+    prompt = "/pickoff foo opened automatically: restate (suggest `/rename fooPart2`)"
+    ev = {"hookEventName": "PreInvocation", "conversationId": "c-new", "transcriptPath": tp,
+          "lastUserInput": prompt, "initialNumSteps": 0, "invocationNum": 1}
+    _main(ev)
+    assert renamed == [("c-new", "fooPart2")]
+    # Non-pickoff prompts do not trigger rename
+    ev2 = {**ev, "conversationId": "c-other", "lastUserInput": "just a normal question"}
+    _main(ev2)
+    assert renamed == [("c-new", "fooPart2")]
