@@ -243,6 +243,40 @@ def test_get_embedding_provider_returns_provider():
     assert isinstance(p, EmbeddingProvider)
 
 
+def test_sentence_transformers_provider_loads_cache_first_then_falls_back(monkeypatch):
+    """Cached models load with local_files_only=True (zero HF round-trips); cache miss downloads."""
+    import sys, types
+    import numpy as np
+    from medulla.embeddings import SentenceTransformersProvider
+
+    calls = []
+
+    class FakeST:
+        def __init__(self, model_name, **kwargs):
+            calls.append((model_name, kwargs))
+            if kwargs.get("local_files_only") and model_name == "missing-model":
+                raise OSError("not in local cache")
+
+        def encode(self, texts, convert_to_numpy=True):
+            return np.ones((len(texts), 3), dtype=float)
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=FakeST))
+
+    # Cache hit: single offline call, no network fallback
+    cached = SentenceTransformersProvider(model="intfloat/e5-base-v2")
+    assert cached.embed(["hello"]) == [[1.0, 1.0, 1.0]]
+    assert calls == [("intfloat/e5-base-v2", {"local_files_only": True})]
+
+    # Cache miss: tries local_files_only=True, then falls back to downloading
+    calls.clear()
+    uncached = SentenceTransformersProvider(model="missing-model")
+    assert uncached.embed(["hello"]) == [[1.0, 1.0, 1.0]]
+    assert calls == [
+        ("missing-model", {"local_files_only": True}),
+        ("missing-model", {}),
+    ]
+
+
 # ── embed CLI command ─────────────────────────────────────────────────────────
 
 from typer.testing import CliRunner
